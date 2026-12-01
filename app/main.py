@@ -1,10 +1,27 @@
+import os
+
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from app.cache import check_redis_connection
 from app.db import check_db_connection
 
 app = FastAPI(title="Wishlist API")
+
+raw_origins = os.getenv(
+    "CORS_ORIGINS",
+    "http://localhost:8080,http://localhost:5173",
+)
+allowed_origins = [origin.strip() for origin in raw_origins.split(",") if origin.strip()]
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=allowed_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 class WishlistItemIn(BaseModel):
