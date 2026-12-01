@@ -6,29 +6,36 @@ on:
     branches:
       - main
 
+permissions:
+  contents: read
+
 jobs:
   lint:
     name: Lint (Ruff)
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-          cache: "pip"
+          cache: pip
+          cache-dependency-path: requirements-lint.txt
 
-      - name: Install dependencies
-        run: pip install --upgrade pip && pip install -r requirements.txt
+      - name: Install Ruff
+        run: pip install -r requirements-lint.txt
 
-      - name: Run linter
+      - name: Run Ruff
         run: ruff check .
 
   tests:
     name: API Tests (Postgres & Redis)
+    needs: lint
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     services:
       postgres:
         image: postgres:16-alpine
@@ -57,16 +64,17 @@ jobs:
       REDIS_URL: redis://localhost:6379/0
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-          cache: "pip"
+          cache: pip
+          cache-dependency-path: requirements.txt
 
       - name: Install dependencies
-        run: pip install --upgrade pip && pip install -r requirements.txt
+        run: pip install -r requirements.txt
 
       - name: Run pytest
         run: pytest -v
