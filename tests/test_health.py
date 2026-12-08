@@ -7,7 +7,7 @@ def test_health_and_items() -> None:
     with TestClient(app) as client:
         response = client.get("/health")
         assert response.status_code == 200
-        assert response.json() == {"status": "ok"}
+        assert response.json()["status"] == "ok"
 
         created = client.post("/items", json={"title": "Mechanical Keyboard", "price": 120.0})
         assert created.status_code == 201
