@@ -23,18 +23,28 @@ services:
       timeout: 5s
       retries: 10
 
+  migrate:
+    build:
+      context: .
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?Задайте POSTGRES_PASSWORD у файлі .env}@db:5432/${POSTGRES_DB:-wishlist}
+    depends_on:
+      db:
+        condition: service_healthy
+
   api:
     build:
       context: .
     environment:
       DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?Задайте POSTGRES_PASSWORD у файлі .env}@db:5432/${POSTGRES_DB:-wishlist}
       REDIS_URL: redis://redis:6379/0
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:8080}
     ports:
       - "8000:8000"
     depends_on:
-      db:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
     healthcheck:
@@ -48,6 +58,8 @@ services:
       context: ../wishlist-ui
       args:
         VITE_API_URL: ${VITE_API_URL:-http://localhost:8000}
+    environment:
+      API_BASE_URL: ${API_BASE_URL:-http://localhost:8000}
     ports:
       - "8080:80"
     depends_on:
