@@ -65,7 +65,7 @@ jobs:
           --health-retries 10
     env:
       DATABASE_URL: postgresql+psycopg2://postgres:postgres@localhost:5432/wishlist
-      REDIS_URL: redis://localhost:6379/0
+      REDIS_URL: redis://redis:6379/0
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
@@ -79,6 +79,9 @@ jobs:
 
       - name: Install dependencies
         run: pip install -r requirements.txt
+
+      - name: Apply migrations
+        run: alembic upgrade head
 
       - name: Run pytest
         run: pytest -v
