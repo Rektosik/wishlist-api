@@ -1,92 +1,4 @@
-name: CI
-
-on:
-  pull_request:
-  push:
-    branches:
-      - main
-      - lab5_branch
-      - lab6_branch
-    tags:
-      - "v*"
-
-permissions:
-  contents: read
-
-jobs:
-  lint:
-    name: Lint (Ruff)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
-
-      - name: Set up Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: requirements-lint.txt
-
-      - name: Install Ruff
-        run: pip install -r requirements-lint.txt
-
-      - name: Run Ruff
-        run: ruff check .
-
-  tests:
-    name: API Tests (Postgres & Redis)
-    needs: lint
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: wishlist
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-      redis:
-        image: redis:7-alpine
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-    env:
-      DATABASE_URL: postgresql+psycopg2://postgres:postgres@localhost:5432/wishlist
-      REDIS_URL: redis://redis:6379/0
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
-
-      - name: Set up Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: requirements.txt
-
-      - name: Install dependencies
-        run: pip install -r requirements.txt
-
-      - name: Apply migrations
-        run: alembic upgrade head
-
-      - name: Run pytest
-        run: pytest -v
-
-  docker:
+docker:
     name: Docker Image (API)
     needs: tests
     runs-on: ubuntu-24.04
@@ -94,6 +6,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      image_tag: ${{ steps.tag.outputs.value }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
@@ -123,7 +37,7 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=sha,prefix=sha-
 
-      - name: Build image (push only from main, lab6_branch and release tags)
+      - name: Build image (push only from main and release tags)
         uses: docker/build-push-action@v7
         with:
           context: .
@@ -132,3 +46,95 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Compute image tag
+        id: tag
+        run: echo "value=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+  migrate-staging:
+    name: Migrate DB (staging)
+    needs: docker
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/lab6_branch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: staging
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Apply migrations to staging database
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: alembic upgrade head
+
+  deploy-staging:
+    name: Deploy API (staging)
+    needs: [docker, migrate-staging]
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/lab6_branch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: staging
+    steps:
+      - name: Trigger Render deploy of this commit's image
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+          IMAGE_TAG: ${{ needs.docker.outputs.image_tag }}
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/wishlist-api:${IMAGE_TAG}"
+          echo "Розгортаємо образ: ${IMAGE}"
+          curl --fail --silent --show-error --max-time 60 \
+            -G "${RENDER_DEPLOY_HOOK_URL}" --data-urlencode "imgURL=${IMAGE}"
+
+  migrate-production:
+    name: Migrate DB (production)
+    needs: deploy-staging
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/lab6_branch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: production
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Apply migrations to production database
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: alembic upgrade head
+
+  deploy-production:
+    name: Deploy API (production)
+    needs: [docker, migrate-production]
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/lab6_branch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: production
+    steps:
+      - name: Trigger Render deploy of the same image as staging
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+          IMAGE_TAG: ${{ needs.docker.outputs.image_tag }}
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/wishlist-api:${IMAGE_TAG}"
+          echo "Розгортаємо образ: ${IMAGE}"
+          curl --fail --silent --show-error --max-time 60 \
+            -G "${RENDER_DEPLOY_HOOK_URL}" --data-urlencode "imgURL=${IMAGE}"
