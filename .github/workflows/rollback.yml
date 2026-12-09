@@ -1,0 +1,33 @@
+name: Rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Тег образа для відкату production, наприклад sha-abc1234"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  rollback-production:
+    name: Rollback API (production)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: production
+    steps:
+      - name: Redeploy the previous image
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+          IMAGE_TAG: ${{ inputs.image_tag }}
+        run: |
+          if [[ ! "${IMAGE_TAG}" =~ ^sha-[0-9a-f]{7}$ ]]; then
+            echo "Невірний формат тегу, очікується sha-<7 символів>" >&2
+            exit 1
+          fi
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/wishlist-api:${IMAGE_TAG}"
+          echo "Відкат на образ: ${IMAGE}"
+          curl --fail --silent --show-error --max-time 60 \
+            -G "${RENDER_DEPLOY_HOOK_URL}" --data-urlencode "imgURL=${IMAGE}"
