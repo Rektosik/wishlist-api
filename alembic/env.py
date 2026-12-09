@@ -1,7 +1,7 @@
 from alembic import context
 from sqlalchemy import create_engine, pool
 
-import app.models
+import app.models  # noqa: F401
 from app.config import get_database_url
 from app.db import Base
 
